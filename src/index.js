@@ -14,9 +14,32 @@ async function fetchSitemap(url) {
 
     // Parse the XML sitemap into JSON
     const parsedSitemap = await xml2js.parseStringPromise(sitemapXML);
-    const urls = parsedSitemap.urlset.url;
 
-    return urls.map((url) => url.loc[0]); // Extract the 'loc' elements (URLs)
+    // Handle sitemap index
+    if (parsedSitemap.sitemapindex && parsedSitemap.sitemapindex.sitemap) {
+      const childSitemaps = parsedSitemap.sitemapindex.sitemap;
+      let allUrls = [];
+      for (const sitemap of childSitemaps) {
+        if (sitemap.loc && sitemap.loc[0]) {
+          try {
+            const childUrls = await fetchSitemap(sitemap.loc[0]);
+            allUrls = allUrls.concat(childUrls);
+          } catch (err) {
+            console.error("Error fetching child sitemap:", sitemap.loc[0], err);
+          }
+        }
+      }
+      return allUrls;
+    }
+
+    // Handle regular sitemap
+    if (parsedSitemap.urlset && parsedSitemap.urlset.url) {
+      const urls = parsedSitemap.urlset.url;
+      return urls.map((url) => url.loc[0]); // Extract the 'loc' elements (URLs)
+    }
+
+    console.error("Sitemap structure unexpected:", JSON.stringify(parsedSitemap, null, 2));
+    return [];
   } catch (error) {
     console.error("Error fetching or parsing sitemap:", error);
   }
@@ -37,7 +60,17 @@ async function takeFullPagePdf(page, url, outputPath) {
     // Go to the page and wait for it to load completely
     await page.goto(url, { waitUntil: "networkidle2" });
 
-    // Remove elements by setting display to 'none'
+    // Hide common cookie/privacy banners
+    await page.evaluate(() => {
+      const keywords = ["cookie", "privacy", "accept", "consent"];
+      const elements = Array.from(document.querySelectorAll("body *"));
+      elements.forEach(el => {
+        const text = el.innerText?.toLowerCase() || "";
+        if (keywords.some(k => text.includes(k))) {
+          el.style.display = "none";
+        }
+      });
+    });
     await page.evaluate(() => {
       // Remove the AppBar element
       const appBar = document.querySelector("div.appBarClassName"); // Replace with the correct selector for the AppBar
